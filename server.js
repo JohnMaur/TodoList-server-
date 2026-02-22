@@ -311,7 +311,7 @@ app.put("/tasks/daily/:id", async (req, res) => {
 });
 
 // -----------------------------------
-// COMPLETE DAILY TASK (Give Gold)
+// COMPLETE DAILY TASK (Give Gold + Reset)
 // -----------------------------------
 app.post("/tasks/daily/complete/:taskId", async (req, res) => {
   try {
@@ -322,10 +322,10 @@ app.post("/tasks/daily/complete/:taskId", async (req, res) => {
     }
 
     if (task.completed) {
-      return res.json({ success: false, message: "Task already completed" });
+      return res.json({ success: false, message: "Already completed today" });
     }
 
-    // 💰 Gold based on difficulty
+    // 💰 Rewards
     let goldReward = 0;
     let expReward = 0;
 
@@ -347,29 +347,25 @@ app.post("/tasks/daily/complete/:taskId", async (req, res) => {
         expReward = 10;
     }
 
-    // Mark task completed
-    task.completed = true;
-    await task.save();
-
-    // Add gold to user
     const user = await User.findById(task.userId);
     user.gold += goldReward;
     user.exp += expReward;
 
-    // Improved Level-Up Logic
     while (user.exp >= 100) {
-      user.level += 1;   // increase level
-      user.exp -= 100;   // subtract 100 EXP per level
+      user.level += 1;
+      user.exp -= 100;
     }
+
     await user.save();
+
+    // ✅ Only mark completed
+    task.completed = true;
+    await task.save();
 
     res.json({
       success: true,
-      message: "Task completed! Gold rewarded.",
       goldEarned: goldReward,
       expEarned: expReward,
-      totalGold: user.gold,
-      totalExp: user.exp,
       level: user.level,
     });
 
@@ -647,12 +643,30 @@ app.post("/rewards/buy/:rewardId", async (req, res) => {
   }
 });
 
-// Get ALL DATA
-// Get all Daily Tasks for a specific user
+// Get Daily Tasks available for today
 app.get("/tasks/daily/:userId", async (req, res) => {
   try {
-    const tasks = await Task.find({ userId: req.params.userId }).sort({ createdAt: -1 });
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const tasks = await Task.find({
+      userId: req.params.userId,
+    });
+
+    // 🔥 Reset completed if new day
+    for (let task of tasks) {
+      const taskDate = new Date(task.startDate);
+      taskDate.setHours(0, 0, 0, 0);
+
+      if (task.completed && taskDate < today) {
+        task.completed = false;
+        task.startDate = today;
+        await task.save();
+      }
+    }
+
     res.json(tasks);
+
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
